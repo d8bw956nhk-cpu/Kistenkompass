@@ -45,6 +45,7 @@ main{max-width:760px;margin:auto;padding:0 12px}
 .fold.open .chev{transform:rotate(90deg)}
 .fold-b{padding:0 12px 12px;border-top:1px solid var(--line)}
 .hitrow{cursor:pointer}
+.btnlink{display:inline-block;padding:9px 14px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;background:var(--card);font-size:15px}
 .seg button{padding:8px 10px}
 .seg.sm{align-self:flex-start}
 .pbar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:6px 0}
@@ -2128,7 +2129,7 @@ function unsub(k){if(cloud.unsubs[k]){try{cloud.unsubs[k]();}catch(e){}delete cl
 function authErr(e){
   var c=(e&&e.code)||"";
   if(c==="auth/email-already-in-use") return "Dieser Name ist schon registriert. Bitte anmelden oder den Nachnamen ergänzen (z. B. „Müller2“).";
-  if(c==="auth/weak-password") return "Das Passwort ist zu schwach (mindestens 6 Zeichen).";
+  if(c==="auth/weak-password") return "Das Passwort ist zu schwach (mindestens 8 Zeichen).";
   if(c==="auth/network-request-failed") return "Keine Verbindung zum Server.";
   if(/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return "Name oder Passwort stimmt nicht.";
   if(c==="auth/operation-not-allowed") return "Anmeldung per E-Mail/Passwort ist im Firebase-Projekt nicht aktiviert.";
@@ -2240,7 +2241,7 @@ function registerUser(first,last,pw,pw2){
   first=first.trim();last=last.trim();
   var em=emailFor(first,last);
   if(!em) return Promise.reject({message:"Bitte Vor- und Nachnamen (mit Buchstaben) angeben."});
-  if(pw.length<6) return Promise.reject({code:"auth/weak-password"});
+  if(pw.length<8) return Promise.reject({code:"auth/weak-password"});
   if(pw!==pw2) return Promise.reject({message:"Die Passwörter stimmen nicht überein."});
   return FB.auth.createUserWithEmailAndPassword(em,pw).then(function(cred){
     cloud.name=first+" "+last;
@@ -2270,7 +2271,8 @@ function parseJoin(str){
 }
 function sendJoinRequest(p){
   var ref=FB.db.collection("staemme").doc(p.sid).collection("joinRequests").doc(cloud.user.uid);
-  return ref.set({code:p.code,name:cloud.name,at:FB.V.serverTimestamp()}).then(function(){
+  var cu=FB.auth.currentUser;
+  return ref.set({code:p.code,name:cloud.name,mail:(cu&&cu.email)||"",at:FB.V.serverTimestamp()}).then(function(){
     cloud.myReq={sid:p.sid,name:p.name||"Stamm"};cloud.pending=null;
     unsub("myReq");
     cloud.unsubs.myReq=ref.onSnapshot(function(s){
@@ -2280,7 +2282,14 @@ function sendJoinRequest(p){
     safeRender();
   });
 }
+function reqNameOk(r){
+  /* Der Name der Anfrage muss zum Konto passen (E-Mail wird von Firebase beglaubigt), sonst könnte sich jemand als andere Person ausgeben */
+  if(!r.mail) return true;
+  var local=String(r.mail).split("@")[0].replace(/\./g,""),nm=fold(r.name||"").replace(/[^a-z0-9]+/g,"");
+  return !!nm&&nm===local;
+}
 function approveReq(r,role){
+  if(!reqNameOk(r)){toast("Abgelehnt: Der Name passt nicht zum Konto der Anfrage.");return stammRef().collection("joinRequests").doc(r.uid).delete();}
   var up={};up["members."+r.uid]={role:role};up["names."+r.uid]=r.name||"?";up.memberIds=FB.V.arrayUnion(r.uid);
   return stammRef().update(up).then(function(){return stammRef().collection("joinRequests").doc(r.uid).delete();});
 }
@@ -2369,9 +2378,11 @@ function viewAuth(wrap){
   var pw=h("input",{type:"password",placeholder:"Passwort",autocomplete:reg?"new-password":"current-password",required:true});
   var pw2=h("input",{type:"password",placeholder:"Passwort wiederholen",autocomplete:"new-password"});
   var msg=h("div",{class:"bad",style:"margin-top:4px"});
+  var cons=h("input",{type:"checkbox",required:true});
+  var consRow=reg?h("label",{class:"trow",style:"border-top:0;font-size:14px;align-items:flex-start"},[cons,h("span",null,["Ich habe die ",h("a",{href:"datenschutz.html",target:"_blank",rel:"noopener"},["Datenschutzerklärung"])," gelesen. Ich bin mindestens 16 Jahre alt oder meine Erziehungsberechtigten sind einverstanden."])]):null;
   var btn=h("button",{class:"pri",type:"submit"},[reg?"Registrieren":"Anmelden"]);
   var form=h("form",{class:"add"},[h("div",null,[h("label",null,["Vorname"]),fi]),h("div",null,[h("label",null,["Nachname"]),la]),
-    h("div",null,[h("label",null,["Passwort"]),pw]),reg?h("div",null,[h("label",null,["Passwort wiederholen"]),pw2]):null,btn,msg]);
+    h("div",null,[h("label",null,["Passwort"]),pw]),reg?h("div",null,[h("label",null,["Passwort wiederholen"]),pw2]):null,consRow,btn,msg]);
   form.addEventListener("submit",function(ev){
     ev.preventDefault();btn.disabled=true;msg.textContent="";
     var p=reg?registerUser(fi.value,la.value,pw.value,pw2.value):loginUser(fi.value,la.value,pw.value);
@@ -2382,7 +2393,7 @@ function viewAuth(wrap){
       h("button",{class:reg?"ghost":"pri",onclick:function(){cloud.authTab="login";render();}},["Anmelden"]),
       h("button",{class:reg?"pri":"ghost",onclick:function(){cloud.authTab="reg";render();}},["Registrieren"])]),
     form,
-    h("div",{class:"mute",style:"margin-top:10px"},["Hinweis: Dein Name dient als Benutzername. Es gibt keine Passwort-Zurücksetzung – merke dir das Passwort gut."])]));
+    h("div",{class:"mute",style:"margin-top:10px"},["Hinweis: Dein Name dient als Benutzername (mindestens 8 Zeichen Passwort). Es gibt keine Passwort-Zurücksetzung – merke dir das Passwort gut."])]));
   return wrap;
 }
 function fmtUntil(ms){
@@ -2514,10 +2525,84 @@ function toggleRow(key,label,sub){
   cb.addEventListener("change",function(){prefs[key]=cb.checked;savePrefs();if(key==="hideTrips"&&cb.checked&&tab==="freizeit")tab="lager";if(key==="hideStamm"&&cb.checked&&tab==="stamm")tab="lager";render();});
   return h("label",{class:"trow"},[cb,h("span",null,[h("b",null,[label]),h("small",null,[sub])])]);
 }
+
+/* ---------- Datenschutz: Datenexport & Konto löschen ---------- */
+function purgeStamm(sid){
+  var ref=stammRef(sid);
+  return Promise.all([ref.collection("data").get(),ref.collection("log").get(),ref.collection("joinRequests").get()]).then(function(r){
+    var ps=[];r.forEach(function(qs){qs.docs.forEach(function(d){ps.push(d.ref.delete());});});return Promise.all(ps);
+  }).then(function(){return ref.delete();});
+}
+function exportMyData(){
+  var u=FB.auth.currentUser,uid=cloud.user.uid;
+  var pf=cloud.profiles[uid]||{};
+  var out={erstellt:new Date().toISOString(),hinweis:"Auszug deiner bei dieser App gespeicherten personenbezogenen Daten (Art. 15/20 DSGVO).",
+    konto:{name:cloud.name,anmeldename:u&&u.email,erstellt:u&&u.metadata&&u.metadata.creationTime,letzteAnmeldung:u&&u.metadata&&u.metadata.lastSignInTime},
+    profilbild:pf.photo||null,
+    staemme:cloud.stamme.map(function(st){var m=(st.members||{})[uid]||{};return {name:st.name,rolle:ROLE_LBL[m.role]||m.role,ersteller:st.owner===uid,mitglieder:Object.keys(st.names||{}).map(function(k){return st.names[k];})};}),
+    lokaleDaten:"Lager, Freizeiten und Einstellungen liegen auf diesem Gerät bzw. im Stamm und lassen sich unter Mehr → Export & Backup sichern."};
+  downloadBytes(new TextEncoder().encode(JSON.stringify(out,null,2)),"meine-daten.json");
+  toast("Datei „meine-daten.json“ erstellt");
+}
+function deleteAccount(pw){
+  var u=FB.auth.currentUser,me=cloud.user.uid,plan=[],i;
+  for(i=0;i<cloud.stamme.length;i++){
+    var st=cloud.stamme[i],members=st.members||{},others=Object.keys(members).filter(function(k){return k!==me;});
+    if(st.owner!==me){plan.push({st:st,act:"leave"});continue;}
+    if(!others.length){plan.push({st:st,act:"delete"});continue;}
+    var next=others.filter(function(k){return isMgrRole(members[k].role);})[0];
+    if(!next) return Promise.reject({message:"In „"+st.name+"“ bist du Ersteller und es gibt keinen anderen Verwalter. Ernenne zuerst jemanden zu Stammesleitung/Materialwart oder lösche den Stamm (Tab Stamm)."});
+    plan.push({st:st,act:"leave",next:next});
+  }
+  return u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,pw)).then(function(){
+    deactivate(true);
+    var chain=Promise.resolve();
+    plan.forEach(function(p){
+      chain=chain.then(function(){
+        var ref=stammRef(p.st.id);
+        if(p.act==="delete"){
+          var up0={};up0["members."+me]={role:"leitung"};
+          return ref.update(up0).then(function(){return purgeStamm(p.st.id);});
+        }
+        var up={};up["members."+me]=FB.V.delete();up["names."+me]=FB.V.delete();up.memberIds=FB.V.arrayRemove(me);
+        if(p.next) up.owner=p.next;
+        return ref.update(up);
+      });
+    });
+    return chain;
+  }).then(function(){return FB.db.collection("profiles").doc(me).delete().catch(function(){});})
+    .then(function(){return u.delete();})
+    .then(function(){try{localStorage.removeItem(PHOTO_KEY);}catch(e){}toast("Konto gelöscht");});
+}
+var delOpen=false;
+function privacyCard(){
+  var body=h("div");
+  body.appendChild(h("div",{class:"mute",style:"margin-bottom:8px"},["Die App speichert Name, Passwort (verschlüsselt über Firebase), optional ein Profilbild sowie die Lagerdaten deines Stamms. Keine Werbung, kein Tracking."]));
+  body.appendChild(h("div",{class:"actions"},[h("a",{href:"datenschutz.html",target:"_blank",rel:"noopener",class:"btnlink"},["📄 Datenschutz & Impressum"])]));
+  if(cloud.user&&FB){
+    body.appendChild(h("div",{class:"actions"},[h("button",{class:"ghost",onclick:exportMyData},["⬇️ Meine Daten herunterladen"])]));
+    if(!delOpen){
+      body.appendChild(h("div",{class:"actions"},[h("button",{class:"ghost danger",onclick:function(){delOpen=true;render();}},["🗑️ Konto löschen …"])]));
+    } else {
+      var pw=h("input",{type:"password",placeholder:"Passwort zur Bestätigung",autocomplete:"current-password"}),msg=h("div",{class:"bad",style:"margin-top:6px"});
+      var go=h("button",{class:"ghost danger",type:"submit"},["Konto endgültig löschen"]);
+      var f=h("form",{class:"add",style:"margin-top:8px"},[
+        h("div",{class:"warnbox"},["Dein Konto wird unwiderruflich gelöscht. Du wirst aus allen Stämmen entfernt; Stämme, in denen du allein bist, werden samt Daten gelöscht. Dein Name in alten Verlaufseinträgen bleibt als reiner Text erhalten, bis die Stammesleitung den Stamm löscht."]),
+        pw,go,msg,h("button",{type:"button",class:"ghost",onclick:function(){delOpen=false;render();}},["Abbrechen"])]);
+      f.addEventListener("submit",function(ev){
+        ev.preventDefault();if(!pw.value){msg.textContent="Bitte Passwort eingeben.";return;}
+        go.disabled=true;msg.textContent="";
+        deleteAccount(pw.value).then(function(){delOpen=false;},function(e){go.disabled=false;msg.textContent=(e&&e.message&&!e.code)?e.message:(/invalid-credential|wrong-password/.test((e&&e.code)||"")?"Passwort stimmt nicht.":failMsg(e));});
+      });
+      body.appendChild(f);
+    }
+  }
+  return collCard("privacy","🔒 Datenschutz & Konto",body,false);
+}
 function viewMehr(){
   var wrap=h("div"),name=myName();
   var pc=h("div",{class:"card"},[h("div",{style:"display:flex;gap:14px;align-items:center"},[avatar(name,myPhoto(),64),
-    h("div",{style:"flex:1;min-width:0"},[h("h3",{style:"margin:0"},[cloud.user?name:"Profil"]),h("div",{class:"mute"},[cloud.user?"Das Bild sehen alle Mitglieder deines Stamms.":"Das Bild liegt nur auf diesem Gerät. Mit Konto (Tab Stamm) sehen es auch andere."])])]),
+    h("div",{style:"flex:1;min-width:0"},[h("h3",{style:"margin:0"},[cloud.user?name:"Profil"]),h("div",{class:"mute"},[cloud.user?"Das Bild sehen alle Mitglieder deines Stamms. Bei unter 16-Jährigen nur mit Einverständnis der Eltern.":"Das Bild liegt nur auf diesem Gerät. Mit Konto (Tab Stamm) sehen es auch andere."])])]),
     h("div",{class:"actions"},[h("button",{class:"pri",onclick:function(){pickImage(160,savePhoto);}},[myPhoto()?"📷 Bild ändern":"📷 Profilbild wählen"]),
       myPhoto()?h("button",{class:"ghost danger",onclick:function(){savePhoto("");}},["Entfernen"]):null])]);
   wrap.appendChild(pc);
@@ -2537,6 +2622,7 @@ function viewMehr(){
   if(canCats()) wrap.appendChild(collCard("cats","🏷️ Kategorien verwalten",catsCard(),false));
   wrap.appendChild(collCard("data","💾 Export & Backup",dataCard(),false));
   wrap.appendChild(feedbackCard());
+  wrap.appendChild(privacyCard());
   return wrap;
 }
 var TABS=[["lager","📦","Lager"],["freizeit","🏕️","Freizeit"],["stamm","👥","Stamm"],["mehr","⚙️","Mehr"]];
